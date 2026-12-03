@@ -96,11 +96,31 @@ def init_clearml_task(task_name: str):
 
 
 def _validate_task_project(task: object) -> None:
-    """Confere se a Task foi de fato criada no projeto correto."""
+    """
+    Confere se a Task foi de fato criada no projeto correto.
+
+    Dependendo da versão da API do ClearML, ``Task.project`` devolve o **ID**
+    do projeto em vez do nome. Aceitamos tanto o nome exato quanto o ID que
+    corresponde a ``PROJECT_NAME`` para não descartar uma Task válida. Se não
+    for possível resolver o ID esperado, considera-se a Task válida (a criação
+    já recebeu ``project_name`` explícito).
+    """
     project = getattr(task, "project", None)
-    if project is not None and project != PROJECT_NAME:
-        msg = f"Task criada no projeto '{project}', esperado '{PROJECT_NAME}'."
-        raise RuntimeError(msg)
+    if project is None or project == PROJECT_NAME:
+        return
+
+    try:
+        from clearml import Task
+
+        expected_id = Task.get_project_id(project_name=PROJECT_NAME)
+    except Exception:  # noqa: BLE001 - API indisponível: não bloqueia o log
+        expected_id = None
+
+    if expected_id is None or str(project) == str(expected_id):
+        return
+
+    msg = f"Task criada no projeto '{project}', esperado '{PROJECT_NAME}'."
+    raise RuntimeError(msg)
 
 
 def pick_champion(candidates: list[dict]) -> dict:

@@ -65,6 +65,45 @@ def test_build_task_name_is_deterministic() -> None:
     assert tracking.build_task_name(now) == "train-20260821-153907"
 
 
+# --- Validação do projeto da Task ---------------------------------------------
+
+
+def _fake_clearml_module(project_id: str):
+    fake = MagicMock()
+    fake.Task.get_project_id.return_value = project_id
+    return fake
+
+
+def test_validate_task_project_accepts_project_name(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "clearml", _fake_clearml_module("some-id"))
+
+    task = MagicMock()
+    task.project = tracking.PROJECT_NAME
+
+    # Não deve levantar exceção.
+    tracking._validate_task_project(task)
+
+
+def test_validate_task_project_accepts_matching_project_id(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "clearml", _fake_clearml_module("abc123"))
+
+    task = MagicMock()
+    task.project = "abc123"
+
+    # task.project pode devolver o ID do projeto; deve ser aceito.
+    tracking._validate_task_project(task)
+
+
+def test_validate_task_project_rejects_foreign_project(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "clearml", _fake_clearml_module("expected-id"))
+
+    task = MagicMock()
+    task.project = "other-id"
+
+    with pytest.raises(RuntimeError, match="esperado"):
+        tracking._validate_task_project(task)
+
+
 # --- Seleção do campeão -------------------------------------------------------
 
 
