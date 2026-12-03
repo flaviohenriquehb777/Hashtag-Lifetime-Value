@@ -61,9 +61,18 @@ def test_run_training_logs_metrics_and_registers_champion(
     assert mock_report.call_count == 4
     mock_register.assert_called_once()
 
+    # O campeão registrado deve ser exatamente o de melhor R2 (mesmo critério
+    # de desempate do pick_champion: R2 desc, RMSE asc, MAE asc).
+    calls = mock_report.call_args_list
+
+    def champion_key(call):
+        metrics = call.args[2]
+        return (metrics["R2"], -metrics["RMSE"], -metrics["MAE"])
+
+    expected = max(calls, key=champion_key)
     champion = mock_register.call_args.args[1]
-    assert "Dummy" not in champion["name"]
-    assert champion["metrics"]["R2"] > 0
+    assert champion["name"] == expected.args[1]
+    assert set(champion["metrics"]) == {"R2", "RMSE", "MAE"}
 
 
 def test_run_training_fails_in_ci_without_secrets(synthetic_final_csv, monkeypatch) -> None:
