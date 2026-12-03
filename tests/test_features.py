@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import pytest
 import numpy as np
 import pandas as pd
+import pytest
 
 from src.data_loader import clean_raw_data, split_data
 from src.features import (
@@ -13,11 +13,11 @@ from src.features import (
     transform_target,
 )
 
+
 @pytest.fixture
 def dummy_raw_df():
     """Gera um DataFrame fictício para testes de features."""
     n = 200
-    dates = pd.date_range("2023-01-01", periods=n, freq="D")
     return pd.DataFrame({
         "ID": [f"ID_{i}" for i in range(n)],
         "LTV": np.random.uniform(100, 1000, n),

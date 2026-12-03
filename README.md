@@ -10,7 +10,7 @@
   <a href="LICENSE.md"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="MIT License"></a>
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.10+-blue.svg" alt="Python 3.10+"></a>
   <a href="https://scikit-learn.org/"><img src="https://img.shields.io/badge/scikit--learn-1.3+-orange.svg" alt="Scikit-Learn"></a>
-  <a href="https://mlflow.org/"><img src="https://img.shields.io/badge/MLOps-MLflow%20%7C%20DVC-red.svg" alt="MLOps"></a>
+  <a href="https://clear.ml/"><img src="https://img.shields.io/badge/MLOps-ClearML%20%7C%20DVC-blue.svg" alt="MLOps"></a>
   <a href="https://github.com/flaviohenriquehb777/Hashtag-Lifetime-Value/actions"><img src="https://github.com/flaviohenriquehb777/Hashtag-Lifetime-Value/actions/workflows/ci.yml/badge.svg" alt="Build Status"></a>
 </p>
 
@@ -25,6 +25,7 @@
 - [Estrutura do Modelo](#-estrutura-do-modelo)
 - [Base de Dados](#-base-de-dados)
 - [Metodologia de Análise](#-metodologia-de-análise)
+- [Rastreamento de Experimentos](#-rastreamento-de-experimentos-clearml)
 - [Resultados Chave e Apresentação](#-resultados-chave-e-apresentação)
 - [Tecnologias Utilizadas](#-tecnologias-utilizadas)
 - [Instalação e Uso](#-instalação-e-uso)
@@ -78,6 +79,21 @@ A base de dados contém informações históricas de clientes, incluindo:
 4.  **Seleção de Modelo**: Foco em interpretabilidade e performance, resultando na escolha da Regressão Linear para o deploy da calculadora.
 5.  **Simulação de Negócio**: Tradução do erro estatístico em impacto financeiro.
 
+## 🔬 Rastreamento de Experimentos (ClearML)
+
+O projeto migrou o tracking de experimentos para o **ClearML**, mantendo o DVC para
+versionamento de dados.
+
+- **Projeto ClearML**: `Hashtag-Lifetime-Value`.
+- **Tasks**: cada execução vira uma Task imutável (`train-YYYYMMDD-HHMMSS`) com
+  parâmetros, métricas (`TASKS → SCALARS`) e o commit associado.
+- **Model Registry**: um único modelo `LTV-Champion-Model` recebe novas versões a cada
+  execução. O campeão é escolhido por **maior R²**, com desempate por **menor RMSE** e
+  **menor MAE** no holdout de 20%.
+- **Credenciais**: definidas apenas nos **GitHub Actions Secrets**
+  (`CLEARML_API_ACCESS_KEY`, `CLEARML_API_SECRET_KEY`). Nada é gravado no repositório.
+- Detalhes completos em [docs/migration_plan_clearml.md](docs/migration_plan_clearml.md).
+
 ## 📈 Resultados Chave e Apresentação
 
 - **Performance**: O modelo de Regressão Linear apresentou um $R^2$ sólido, permitindo uma estimativa confiável para o LTV.
@@ -89,8 +105,8 @@ A base de dados contém informações históricas de clientes, incluindo:
 - **Linguagem**: Python 3.10+
 - **Data Science**: Pandas, NumPy, Scikit-Learn, SciPy
 - **Visualização**: Matplotlib, Seaborn, Plotly
-- **MLOps**: DVC, MLflow
-- **Qualidade**: Pytest, Black, Flake8, GitHub Actions
+- **MLOps**: DVC, ClearML (Experiment Tracking & Model Registry)
+- **Qualidade**: Pytest, Ruff, GitHub Actions
 - **Deploy**: Openpyxl, PyWin32 (automação Excel)
 
 ## 🚀 Instalação e Uso

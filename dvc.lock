@@ -1,7 +1,8 @@
 schema: '2.0'
 stages:
   cleaning:
-    cmd: python -m src.pipeline_cleaning data/raw/ltv_base.csv data/final/ltv_base_final.csv
+    cmd: python -m src.pipeline_cleaning data/raw/ltv_base.csv 
+      data/final/ltv_base_final.csv
     deps:
     - path: data/raw/ltv_base.csv
       hash: md5
@@ -33,5 +34,5 @@ stages:
       size: 9168
     - path: src/pipeline_train.py
       hash: md5
-      md5: 6ff09414f40430284a795eceb203cbec
-      size: 3481
+      md5: bc0e03d5b867385cd6d33221ae292bf3
+      size: 4850

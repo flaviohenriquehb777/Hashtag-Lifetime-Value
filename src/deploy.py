@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 from openpyxl import Workbook
 from openpyxl.formatting.rule import FormulaRule
@@ -19,6 +18,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 from sklearn.model_selection import train_test_split
+
 try:
     from win32com.client import Dispatch
     HAS_WIN32COM = True
@@ -26,7 +26,6 @@ except ImportError:
     HAS_WIN32COM = False
 
 from .models import build_gemini_style_pipelines, evaluate_models_on_final_base_test
-
 
 MODEL_NAME = "2. Regressão Linear"
 RAW_INPUT_COLUMNS = [
@@ -442,7 +441,7 @@ def create_ltv_calculator_workbook(
         ws_aux.cell(row=idx, column=29, value=value)
 
     # Named ranges: inputs e outputs
-    for raw_name, excel_name in INPUT_NAME_MAP.items():
+    for raw_name, _excel_name in INPUT_NAME_MAP.items():
         if raw_name in {"cac_real", "ltv_cac_ratio", "ltv_predito", "cac_maximo", "status"}:
             continue
     _add_named_range(wb, "Valor1Compra_Input", "'Calculadora'!$B$4")

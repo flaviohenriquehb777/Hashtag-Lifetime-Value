@@ -1,6 +1,6 @@
 # 🎯 Arquitetura & Plano Técnico — Hashtag LTV Prediction
 
-> Pipeline MLOps end-to-end para previsão de Lifetime Value, seguindo **CRISP-DM** com DVC, MLflow, DagsHub, Docker, testes e CI/CD.
+> Pipeline MLOps end-to-end para previsão de Lifetime Value, seguindo **CRISP-DM** com DVC, ClearML, Docker, testes e CI/CD.
 
 ---
 
@@ -66,8 +66,8 @@ hashtag-ltv-prediction/
 |---|---|
 | **Notebook** | `03_baseline_and_advanced_modeling.ipynb` |
 | **Módulo** | `src/models.py` |
-| **Ações** | Treinar baseline (Ridge), treinar XGBoost/LightGBM/CatBoost, tuning com Optuna (100 trials, 5-fold CV), logar experimentos no MLflow, comparar performance |
-| **Saída** | Modelos serializados em `models/`, runs no MLflow |
+| **Ações** | Treinar baseline (Ridge), treinar XGBoost/LightGBM/CatBoost, tuning com Optuna (100 trials, 5-fold CV), logar experimentos no ClearML, comparar performance |
+| **Saída** | Modelos serializados em `models/`, runs no ClearML |
 
 ### Fase 4: Evaluation & Business Rules
 | Item | Detalhe |
@@ -75,7 +75,7 @@ hashtag-ltv-prediction/
 | **Notebook** | `04_model_evaluation_and_business_rules.ipynb` |
 | **Módulo** | `src/evaluation.py` |
 | **Ações** | Avaliar modelo campeão (MAE, RMSE, MAPE < 15%, R²), análise de resíduos, aplicar regras de negócio, segmentação por faixa de LTV, decisão GO/NO-GO |
-| **Saída** | Relatório final, modelo registrado no MLflow Model Registry |
+| **Saída** | Relatório final, modelo registrado no ClearML Model Registry |
 
 ---
 
@@ -89,28 +89,28 @@ hashtag-ltv-prediction/
 - models/*.pkl                   # dvc add
 
 # Remote:
-remote: dagshub-storage
-url: https://dagshub.com/<user>/<repo>.dvc
+remote: storage
+url: s3://dvc  # endpoint S3-compatível do DagsHub
 ```
 
-### MLflow (Experiment Tracking)
+### ClearML (Experiment Tracking + Model Registry)
 ```yaml
-tracking_uri: https://dagshub.com/<user>/<repo>.mlflow
-experiment: hashtag-ltv-experiment
-registry: hashtag-ltv-model
+project: Hashtag-Lifetime-Value
+champion_model: LTV-Champion-Model
+credenciais: CLEARML_API_ACCESS_KEY / CLEARML_API_SECRET_KEY (GitHub Secrets)
 
-# Logging por run:
-- Hiperparâmetros
-- Métricas (MAE, RMSE, MAPE, R²)
-- Artefatos (modelo, feature importance, plots)
-- Tags (fase CRISP-DM, tipo de modelo)
+# Logging por execução:
+- Parâmetros (target, split, seed, contagens)
+- Métricas (MAE, RMSE, R2) em TASKS -> SCALARS
+- Modelo campeão em MODELS -> SCALARS (+ metadados)
+- Tags (champion, ltv, regression)
 ```
 
-### DagsHub (Hub Central)
-- **Repositório Git** → código versionado
-- **DVC Remote** → dados e modelos versionados
-- **MLflow Server** → tracking de experimentos
-- **Comparação de experimentos** via UI integrada
+### DagsHub (arquivo/referência do histórico)
+- **Repositório Git** → código versionado (GitHub).
+- **DVC Remote (S3)** → dados versionados (mantido).
+- **MLflow (legado)** → runs anteriores permanecem como referência estática; não são
+  migrados automaticamente para o ClearML.
 
 ### Docker
 ```dockerfile
@@ -132,13 +132,13 @@ CMD ["python", "-m", "src.serve"]   # API de predição (futuro)
 on: [push, pull_request]
 jobs:
   test:
-    - Lint (flake8, black --check, isort --check)
+    - Lint (ruff check)
     - Testes unitários (pytest --cov=src)
     - Validação de schema de dados
   train:  # Trigger manual ou merge em main
     - dvc repro
-    - MLflow log
-    - Registrar modelo se MAPE < threshold
+    - ClearML log
+    - Registrar modelo campeão (maior R²) no ClearML Model Registry
 ```
 
 ### Testes (pytest)
@@ -162,13 +162,12 @@ tests/
 | **Visualização** | matplotlib, seaborn, plotly |
 | **ML Models** | XGBoost, LightGBM, CatBoost |
 | **Tuning** | Optuna |
-| **Tracking** | MLflow (via DagsHub) |
-| **Data Versioning** | DVC (remote DagsHub S3) |
-| **Hub** | DagsHub |
+| **Tracking** | ClearML (Tasks + Model Registry) |
+| **Data Versioning** | DVC (remote S3 DagsHub) |
 | **CI/CD** | GitHub Actions |
 | **Container** | Docker |
 | **Testes** | pytest + pytest-cov |
-| **Code Quality** | black, isort, flake8 |
+| **Code Quality** | ruff |
 | **Config** | YAML centralizado |
 
 ---
@@ -182,11 +181,11 @@ graph TD
     C --> D["data/processed/"]
     D --> E["🤖 src/models.py"]
     E --> F["models/*.pkl"]
-    E --> G["📈 MLflow Tracking"]
+    E --> G["📈 ClearML Tracking"]
     F --> H["📋 src/evaluation.py"]
     H --> I["reports/figures/"]
     H --> J{"MAPE < 15%?"}
-    J -- Sim --> K["✅ MLflow Registry"]
+    J -- Sim --> K["✅ ClearML Registry"]
     J -- Não --> L["🔁 Retornar ao Tuning"]
     K --> M["🐳 Docker Build"]
     M --> N["🚀 Deploy"]

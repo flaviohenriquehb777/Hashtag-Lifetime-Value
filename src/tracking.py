@@ -1,0 +1,191 @@
+"""
+tracking.py
+===========
+Integração do projeto **Hashtag-Lifetime-Value** com o ClearML.
+
+Responsabilidades:
+- Validar o destino de tracking (ClearML) antes de qualquer treino.
+- Criar Tasks imutáveis que funcionam como histórico de execuções.
+- Reportar as métricas detalhadas de cada modelo em ``TASKS -> SCALARS``.
+- Selecionar o modelo campeão por critério de negócio (LTV) e publicá-lo em
+  ``MODEL REGISTRY -> SCALARS``.
+
+As credenciais nunca são lidas do repositório: vêm exclusivamente das variáveis
+de ambiente ``CLEARML_API_ACCESS_KEY`` e ``CLEARML_API_SECRET_KEY`` (injetadas
+pelo GitHub Actions a partir dos Secrets).
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+import joblib
+
+PROJECT_NAME = "Hashtag-Lifetime-Value"
+CHAMPION_MODEL_NAME = "LTV-Champion-Model"
+MODEL_SCALAR_TITLE = "TASKS_MODEL_METRICS"
+CHAMPION_SCALAR_TITLE = "MODELS_CHAMPION_SUMMARY"
+MODELS_DIR = Path("models")
+
+# Ordem de prioridade das métricas de negócio para escolha do campeão.
+# R2: quanto maior, melhor. RMSE/MAE: quanto menor, melhor.
+CHAMPION_METRIC_ORDER = ("R2", "RMSE", "MAE")
+CHAMPION_ASCENDING = {"R2": False, "RMSE": True, "MAE": True}
+
+
+def is_clearml_configured() -> bool:
+    """Indica se as credenciais do ClearML estão presentes no ambiente."""
+    return bool(os.getenv("CLEARML_API_ACCESS_KEY")) and bool(
+        os.getenv("CLEARML_API_SECRET_KEY")
+    )
+
+
+def is_running_in_ci() -> bool:
+    """Detecta execução em integração contínua (GitHub Actions ou genérico)."""
+    return os.getenv("GITHUB_ACTIONS", "").lower() == "true" or os.getenv(
+        "CI", ""
+    ).lower() == "true"
+
+
+def validate_tracking_destination() -> None:
+    """
+    Garante que o destino de tracking é realmente o ClearML.
+
+    Em CI, a ausência de credenciais é um erro fatal: evita execuções silenciosas
+    sem rastreabilidade. Fora da CI apenas emite aviso, para não bloquear o
+    desenvolvimento local.
+    """
+    if is_clearml_configured():
+        return
+
+    if is_running_in_ci():
+        msg = (
+            "Destino de tracking inválido: CLEARML_API_ACCESS_KEY e "
+            "CLEARML_API_SECRET_KEY não estão definidos no CI. Configure-os em "
+            "GitHub > Settings > Secrets and variables > Actions."
+        )
+        raise RuntimeError(msg)
+
+    print(
+        "Aviso: credenciais do ClearML ausentes; a execução local seguirá sem "
+        "log remoto."
+    )
+
+
+def build_task_name(now: datetime | None = None) -> str:
+    """Gera um nome de Task determinístico baseado no horário UTC da execução."""
+    timestamp = (now or datetime.now(timezone.utc)).strftime("%Y%m%d-%H%M%S")
+    return f"train-{timestamp}"
+
+
+def init_clearml_task(task_name: str):
+    """Cria uma Task imutável dentro do projeto ClearML do projeto."""
+    from clearml import Task
+
+    task = Task.init(
+        project_name=PROJECT_NAME,
+        task_name=task_name,
+        task_type=Task.TaskTypes.training,
+        reuse_last_task_id=False,
+        auto_connect_frameworks=True,
+    )
+    _validate_task_project(task)
+    return task
+
+
+def _validate_task_project(task: object) -> None:
+    """Confere se a Task foi de fato criada no projeto correto."""
+    project = getattr(task, "project", None)
+    if project is not None and project != PROJECT_NAME:
+        msg = f"Task criada no projeto '{project}', esperado '{PROJECT_NAME}'."
+        raise RuntimeError(msg)
+
+
+def pick_champion(candidates: list[dict]) -> dict:
+    """
+    Seleciona o modelo campeão pelo critério de negócio de LTV:
+    maior R2, depois menor RMSE e, por fim, menor MAE.
+
+    Args:
+        candidates: lista de dicts com a chave ``metrics`` (sub-dicionário com
+            ``R2``, ``RMSE`` e ``MAE``).
+
+    Returns:
+        O dicionário candidato vencedor.
+    """
+    if not candidates:
+        raise ValueError("Nenhum candidato disponível para seleção do campeão.")
+
+    def sort_key(item: dict) -> tuple:
+        metrics = item["metrics"]
+        return tuple(
+            metrics[name] if CHAMPION_ASCENDING[name] else -metrics[name]
+            for name in CHAMPION_METRIC_ORDER
+        )
+
+    return min(candidates, key=sort_key)
+
+
+def report_model_metrics(task, model_name: str, metrics: dict[str, float]) -> None:
+    """Registra as métricas detalhadas de cada modelo em ``TASKS -> SCALARS``."""
+    logger = task.get_logger()
+    for metric_name, value in metrics.items():
+        logger.report_scalar(
+            title=f"{MODEL_SCALAR_TITLE}/{metric_name}",
+            series=model_name,
+            value=float(value),
+            iteration=0,
+        )
+
+
+def register_champion_model(task, champion: dict, models_dir: Path = MODELS_DIR):
+    """
+    Publica o modelo campeão no Model Registry do ClearML.
+
+    Política de registry (evita poluição):
+    - Existe **um único** modelo registrado com o nome ``LTV-Champion-Model``.
+    - Cada execução bem-sucedida adiciona uma **nova versão imutável** a esse
+      mesmo modelo (não cria entradas duplicadas no registry).
+    - A versão recém-publicada é marcada com a tag ``champion`` para permanecer
+      facilmente identificável como o campeão ativo.
+
+    Returns:
+        O ``OutputModel`` publicado.
+    """
+    from clearml import OutputModel
+
+    models_dir = Path(models_dir)
+    models_dir.mkdir(parents=True, exist_ok=True)
+    weights_path = models_dir / f"{champion['run_name']}_champion.pkl"
+    joblib.dump(champion["pipeline"], weights_path)
+
+    metrics = champion["metrics"]
+    model = OutputModel(task=task, name=CHAMPION_MODEL_NAME)
+    model.update_weights(weights_filename=str(weights_path))
+    model.set_metadata(
+        {
+            "algorithm": champion["name"],
+            "selection_criterion": "max R2, then min RMSE, then min MAE",
+            "evaluation_set": "holdout 20% (train_test_split, random_state=42)",
+            "target": "LTV",
+            "R2": metrics["R2"],
+            "RMSE": metrics["RMSE"],
+            "MAE": metrics["MAE"],
+        }
+    )
+    model.set_tags(["champion", "ltv", "regression", champion["run_name"]])
+    model.publish()
+
+    # Resumo enxuto do campeão exposto como scalars de model registry.
+    logger = task.get_logger()
+    for metric_name, value in metrics.items():
+        logger.report_scalar(
+            title=f"{CHAMPION_SCALAR_TITLE}/{metric_name}",
+            series="champion",
+            value=float(value),
+            iteration=0,
+        )
+
+    return model

@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import pytest
 from pathlib import Path
-import pandas as pd
+
 import numpy as np
+import pandas as pd
+import pytest
 from openpyxl import load_workbook
 
 from src.deploy import (
@@ -12,6 +13,7 @@ from src.deploy import (
     fit_linear_calculator_artifacts,
     predict_linear_formula_python,
 )
+
 
 @pytest.fixture
 def dummy_final_df():

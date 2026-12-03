@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-import pytest
-import pandas as pd
 import numpy as np
+import pandas as pd
+import pytest
 
-from src.data_loader import clean_raw_data, split_data
+from src.data_loader import split_data
 from src.features import prepare_datasets_for_modeling
 from src.models import (
     evaluate_models_kfold,
     evaluate_models_on_final_base,
     evaluate_models_on_final_base_test,
 )
+
 
 @pytest.fixture
 def dummy_clean_df():

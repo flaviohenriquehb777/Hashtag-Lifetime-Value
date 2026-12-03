@@ -2,7 +2,7 @@
 # Hashtag LTV Prediction – Project Configuration
 # ==============================================================================
 # Segue metodologia CRISP-DM. Este arquivo centraliza todos os parâmetros
-# para reprodutibilidade via DVC + MLflow.
+# para reprodutibilidade via DVC + ClearML.
 # ==============================================================================
 
 project:
@@ -69,16 +69,18 @@ evaluation:
     - "r2"
   threshold_mape: 0.15  # Threshold de aceitação de negócio
 
-# --- MLflow -------------------------------------------------------------------
-mlflow:
-  tracking_uri: "https://dagshub.com/<user>/<repo>.mlflow"  # Substituir
-  experiment_name: "hashtag-ltv-experiment"
-  registry_model_name: "hashtag-ltv-model"
+# --- Tracking (ClearML) -------------------------------------------------------
+# As credenciais vêm EXCLUSIVAMENTE das variáveis de ambiente
+# CLEARML_API_ACCESS_KEY / CLEARML_API_SECRET_KEY (GitHub Actions Secrets).
+clearml:
+  project_name: "Hashtag-Lifetime-Value"
+  champion_model_name: "LTV-Champion-Model"
+  champion_metric: "R2"          # maior é melhor; desempate por RMSE e MAE
 
 # --- DVC ----------------------------------------------------------------------
 dvc:
-  remote_name: "dagshub-storage"
-  remote_url: "https://dagshub.com/<user>/<repo>.dvc"  # Substituir
+  remote_name: "storage"
+  remote_url: "s3://dvc"         # remote S3-compatível (DagsHub) para dados
 
 # --- Docker -------------------------------------------------------------------
 docker:

@@ -1,112 +1,149 @@
 """
 pipeline_train.py
-================
-Script para treinamento de modelos com log de experimentos no MLflow (DagsHub).
+=================
+Treino dos modelos de LTV com rastreamento de experimentos no **ClearML**.
+
+O script:
+1. Valida que o destino de tracking é o ClearML (falha em CI sem credenciais).
+2. Cria uma Task imutável para a execução (histórico).
+3. Treina os modelos e registra métricas em ``TASKS -> SCALARS``.
+4. Seleciona o campeão por critério de negócio e o publica no Model Registry.
 """
 
 from __future__ import annotations
-import os
+
 import sys
 from pathlib import Path
-import pandas as pd
+
 import numpy as np
-import mlflow
-import mlflow.sklearn
-import dagshub
+import pandas as pd
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from src.models import build_gemini_style_pipelines
 from sklearn.model_selection import train_test_split
 
-def run_training(input_path: str, experiment_name: str = "hashtag-ltv-experiment"):
-    """Treina modelos e loga métricas no MLflow."""
-    
-    # 1. Configuração do MLflow via DagsHub (Resiliente)
-    repo_owner = "flaviohenriquehb777"
-    repo_name = "Hashtag-Lifetime-Value"
-    
-    mlflow_active = False
-    try:
-        print(f"Tentando inicializar DagsHub MLflow para {repo_owner}/{repo_name}...")
-        # dagshub.init() configura o tracking_uri, username e password automaticamente
-        dagshub.init(repo_owner=repo_owner, repo_name=repo_name, mlflow=True)
-        mlflow.set_experiment(experiment_name)
-        mlflow_active = True
-        print("MLflow inicializado com sucesso.")
-    except Exception as e:
-        print(f"Aviso: Falha ao inicializar MLflow/DagsHub ({e}). O treinamento seguirá sem log remoto.")
-    
+from src.models import build_gemini_style_pipelines
+from src.tracking import (
+    build_task_name,
+    init_clearml_task,
+    is_clearml_configured,
+    pick_champion,
+    register_champion_model,
+    report_model_metrics,
+    validate_tracking_destination,
+)
+
+TARGET_COL = "LTV"
+TEST_SIZE = 0.2
+RANDOM_STATE = 42
+
+
+def _slug(name: str) -> str:
+    """Normaliza o nome do modelo para uso como identificador/arquivo."""
+    return name.replace(" ", "_").replace(".", "").replace("(", "").replace(")", "")
+
+
+def _train_and_evaluate(pipeline, x_train, y_train, x_test, y_test) -> dict[str, float]:
+    """Treina um pipeline e devolve as métricas de regressão no holdout."""
+    pipeline.fit(x_train, y_train)
+    y_pred = pipeline.predict(x_test)
+    return {
+        "R2": float(r2_score(y_test, y_pred)),
+        "RMSE": float(np.sqrt(mean_squared_error(y_test, y_pred))),
+        "MAE": float(mean_absolute_error(y_test, y_pred)),
+    }
+
+
+def run_training(input_path: str) -> None:
+    """Executa o treino completo dos modelos e o log no ClearML."""
+    # 1. Valida o destino de tracking ANTES de qualquer treino.
+    validate_tracking_destination()
+
+    task = None
+    if is_clearml_configured():
+        try:
+            task = init_clearml_task(build_task_name())
+            print("ClearML inicializado para o projeto Hashtag-Lifetime-Value.")
+        except Exception as exc:  # noqa: BLE001
+            print(f"Aviso: não foi possível iniciar a Task no ClearML ({exc}).")
+    else:
+        print("Aviso: credenciais ClearML ausentes; execução local sem log remoto.")
+
     print(f"Lendo dados de: {input_path}")
     df = pd.read_csv(input_path)
-    
-    # Recriar as colunas temporais EXATAMENTE como o preprocessor espera
+
+    # Recria os atributos temporais esperados pelo preprocessor de src/models.py.
     if "data_compra" in df.columns:
         df["data_compra"] = pd.to_datetime(df["data_compra"])
-        # As colunas esperadas pelo build_gemini_style_pipelines no models.py são:
-        # "dia_semana_compra" e "mes_compra"
         df["dia_semana_compra"] = df["data_compra"].dt.dayofweek
         df["mes_compra"] = df["data_compra"].dt.month
         print("Atributos temporais (mes_compra, dia_semana_compra) recriados.")
-    
-    target_col = "LTV"
-    # O preprocessor no models.py espera essas colunas:
-    # Numéricas: "valor_1_compra"
-    # Categóricas: "Produto Fonte", "Fonte Campanha", "Sexo", "Formacao", "dia_semana_compra", "mes_compra"
-    # Passthrough: "recorrente_1_compra"
-    
-    X = df.drop(columns=[target_col]).copy()
-    y = df[target_col].copy()
-    
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.2, random_state=42
-    )
-    
-    pipelines = build_gemini_style_pipelines()
-    
-    print(f"Iniciando treinamento de {len(pipelines)} modelos...")
-    
-    for name, pipe in pipelines.items():
-        # Sanitiza o nome para o MLflow
-        run_name = name.replace(" ", "_").replace(".", "").replace("(", "").replace(")", "")
-        
-        # Treino (Sempre executado)
-        print(f"Treinando {name}...")
-        pipe.fit(X_train, y_train)
-        y_pred = pipe.predict(X_test)
-        
-        # Métricas
-        mae = float(mean_absolute_error(y_test, y_pred))
-        rmse = float(np.sqrt(mean_squared_error(y_test, y_pred)))
-        r2 = float(r2_score(y_test, y_pred))
-        print(f"[{name}] R2: {r2:.4f} | RMSE: {rmse:.2f} | MAE: {mae:.2f}")
 
-        # Log de experimentos (Apenas se MLflow estiver ativo)
-        if mlflow_active:
-            try:
-                with mlflow.start_run(run_name=run_name, nested=True):
-                    # Log de parâmetros
-                    if "Random Forest" in name:
-                        rf_model = pipe.named_steps["model"]
-                        mlflow.log_param("n_estimators", rf_model.n_estimators)
-                    
-                    # Log de métricas
-                    mlflow.log_metric("MAE", mae)
-                    mlflow.log_metric("RMSE", rmse)
-                    mlflow.log_metric("R2", r2)
-                    
-                    # Log do modelo
-                    mlflow.sklearn.log_model(pipe, artifact_path="model", registered_model_name=run_name)
-            except Exception as e:
-                print(f"Aviso: Falha ao logar run no MLflow ({e})")
+    x = df.drop(columns=[TARGET_COL]).copy()
+    y = df[TARGET_COL].copy()
+
+    x_train, x_test, y_train, y_test = train_test_split(
+        x, y, test_size=TEST_SIZE, random_state=RANDOM_STATE
+    )
+
+    if task is not None:
+        task.connect(
+            {
+                "target": TARGET_COL,
+                "test_size": TEST_SIZE,
+                "random_state": RANDOM_STATE,
+                "n_train": int(len(x_train)),
+                "n_test": int(len(x_test)),
+                "n_features": int(x_train.shape[1]),
+            },
+            name="Configuração",
+        )
+
+    pipelines = build_gemini_style_pipelines()
+    print(f"Iniciando treinamento de {len(pipelines)} modelos...")
+
+    candidates: list[dict] = []
+    for name, pipeline in pipelines.items():
+        print(f"Treinando {name}...")
+        metrics = _train_and_evaluate(pipeline, x_train, y_train, x_test, y_test)
+        print(
+            f"[{name}] R2: {metrics['R2']:.4f} | "
+            f"RMSE: {metrics['RMSE']:.2f} | MAE: {metrics['MAE']:.2f}"
+        )
+
+        candidates.append(
+            {
+                "name": name,
+                "run_name": _slug(name),
+                "pipeline": pipeline,
+                "metrics": metrics,
+            }
+        )
+
+        if task is not None:
+            report_model_metrics(task, name, metrics)
+
+    champion = pick_champion(candidates)
+    print(
+        f"Modelo campeão: {champion['name']} "
+        f"(R2={champion['metrics']['R2']:.4f})"
+    )
+
+    if task is not None:
+        try:
+            register_champion_model(task, champion)
+            print("Modelo campeão publicado no ClearML Model Registry.")
+        except Exception as exc:  # noqa: BLE001
+            print(f"Aviso: falha ao registrar o modelo campeão ({exc}).")
 
     print("Treinamento e log de experimentos concluídos!")
+
 
 if __name__ == "__main__":
     input_file = "data/final/ltv_base_final.csv"
     if len(sys.argv) > 1:
         input_file = sys.argv[1]
-        
+
     if not Path(input_file).exists():
-        print(f"Erro: Arquivo {input_file} não encontrado.")
+        print(f"Erro: arquivo {input_file} não encontrado.")
         sys.exit(1)
-        
+
     run_training(input_file)

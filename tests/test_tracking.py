@@ -1,0 +1,133 @@
+"""
+Testes unitários do módulo de tracking ClearML.
+
+Não exigem credenciais reais: uso de mocks e variáveis de ambiente controladas.
+"""
+
+from __future__ import annotations
+
+import sys
+from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from src import tracking
+
+# --- Configuração / validação de destino --------------------------------------
+
+
+def test_is_clearml_configured_false_without_keys(monkeypatch) -> None:
+    monkeypatch.delenv("CLEARML_API_ACCESS_KEY", raising=False)
+    monkeypatch.delenv("CLEARML_API_SECRET_KEY", raising=False)
+    assert tracking.is_clearml_configured() is False
+
+
+def test_is_clearml_configured_true_with_keys(monkeypatch) -> None:
+    monkeypatch.setenv("CLEARML_API_ACCESS_KEY", "fake-access")
+    monkeypatch.setenv("CLEARML_API_SECRET_KEY", "fake-secret")
+    assert tracking.is_clearml_configured() is True
+
+
+def test_validate_destination_raises_in_ci_without_keys(monkeypatch) -> None:
+    monkeypatch.delenv("CLEARML_API_ACCESS_KEY", raising=False)
+    monkeypatch.delenv("CLEARML_API_SECRET_KEY", raising=False)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+
+    with pytest.raises(RuntimeError, match="CLEARML_API_ACCESS_KEY"):
+        tracking.validate_tracking_destination()
+
+
+def test_validate_destination_warns_locally_without_keys(monkeypatch, capsys) -> None:
+    monkeypatch.delenv("CLEARML_API_ACCESS_KEY", raising=False)
+    monkeypatch.delenv("CLEARML_API_SECRET_KEY", raising=False)
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("CI", raising=False)
+
+    tracking.validate_tracking_destination()
+
+    assert "sem" in capsys.readouterr().out
+
+
+def test_validate_destination_ok_with_keys(monkeypatch) -> None:
+    monkeypatch.setenv("CLEARML_API_ACCESS_KEY", "fake-access")
+    monkeypatch.setenv("CLEARML_API_SECRET_KEY", "fake-secret")
+
+    # Não deve levantar exceção.
+    tracking.validate_tracking_destination()
+
+
+# --- Nome da Task -------------------------------------------------------------
+
+
+def test_build_task_name_is_deterministic() -> None:
+    now = datetime(2026, 8, 21, 15, 39, 7, tzinfo=timezone.utc)
+    assert tracking.build_task_name(now) == "train-20260821-153907"
+
+
+# --- Seleção do campeão -------------------------------------------------------
+
+
+def test_pick_champion_prefers_highest_r2() -> None:
+    candidates = [
+        {"name": "A", "metrics": {"R2": 0.80, "RMSE": 100.0, "MAE": 50.0}},
+        {"name": "B", "metrics": {"R2": 0.90, "RMSE": 200.0, "MAE": 90.0}},
+    ]
+    assert tracking.pick_champion(candidates)["name"] == "B"
+
+
+def test_pick_champion_tiebreaks_by_rmse_then_mae() -> None:
+    candidates = [
+        {"name": "A", "metrics": {"R2": 0.90, "RMSE": 100.0, "MAE": 40.0}},
+        {"name": "B", "metrics": {"R2": 0.90, "RMSE": 90.0, "MAE": 80.0}},
+    ]
+    assert tracking.pick_champion(candidates)["name"] == "B"
+
+
+def test_pick_champion_empty_raises() -> None:
+    with pytest.raises(ValueError):
+        tracking.pick_champion([])
+
+
+# --- Reporte de métricas ------------------------------------------------------
+
+
+def test_report_model_metrics_reports_all_scalars() -> None:
+    task = MagicMock()
+    logger = MagicMock()
+    task.get_logger.return_value = logger
+
+    tracking.report_model_metrics(task, "Modelo X", {"R2": 0.9, "RMSE": 1.0, "MAE": 0.5})
+
+    assert logger.report_scalar.call_count == 3
+
+
+# --- Registro do campeão (política de registry) -------------------------------
+
+
+@patch("src.tracking.joblib")
+def test_register_champion_uses_single_model_name(mock_joblib, tmp_path, monkeypatch) -> None:
+    fake_clearml = MagicMock()
+    model_instance = MagicMock()
+    fake_clearml.OutputModel.return_value = model_instance
+    monkeypatch.setitem(sys.modules, "clearml", fake_clearml)
+
+    task = MagicMock()
+    task.get_logger.return_value = MagicMock()
+
+    champion = {
+        "name": "2. Regressão Linear",
+        "run_name": "2_Regressão_Linear",
+        "pipeline": object(),
+        "metrics": {"R2": 0.85, "RMSE": 500.0, "MAE": 400.0},
+    }
+
+    model = tracking.register_champion_model(task, champion, models_dir=tmp_path)
+
+    assert model is model_instance
+    fake_clearml.OutputModel.assert_called_once()
+    assert fake_clearml.OutputModel.call_args.kwargs["name"] == tracking.CHAMPION_MODEL_NAME
+    model.update_weights.assert_called_once()
+    model.set_metadata.assert_called_once()
+    model.set_tags.assert_called_once()
+    model.publish.assert_called_once()

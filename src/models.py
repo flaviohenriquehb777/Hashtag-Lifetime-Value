@@ -94,7 +94,7 @@ def evaluate_models_kfold(
     for model_name, model in models.items():
         fold_scores: list[float] = []
 
-        for fold_idx, (train_idx, valid_idx) in enumerate(cv.split(X_train), start=1):
+        for train_idx, valid_idx in cv.split(X_train):
             X_tr = X_train.iloc[train_idx]
             X_va = X_train.iloc[valid_idx]
             y_tr = y_train.iloc[train_idx]

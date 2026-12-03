@@ -1,28 +1,25 @@
 from __future__ import annotations
 
-import pytest
-import pandas as pd
-import numpy as np
 from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
 
 from src.data_loader import (
     DEFAULT_EXPECTED_COLUMNS,
-    EXPECTED_FINAL_DTYPES,
     clean_raw_data,
     load_config,
-    load_raw_data,
     prepare_modeling_frame,
     split_data,
-    validate_dtypes,
     validate_schema,
-    validate_values,
 )
+
 
 @pytest.fixture
 def dummy_raw_df():
     """Gera um DataFrame fictício para testes sem dependência de arquivos externos."""
     n = 100
-    dates = pd.date_range("2023-01-01", periods=n, freq="D")
     return pd.DataFrame({
         "ID": [f"ID_{i}" for i in range(n)],
         "LTV": np.random.uniform(100, 1000, n),
@@ -43,7 +40,7 @@ def test_load_config_returns_dict():
         cfg_path.parent.mkdir(parents=True, exist_ok=True)
         with open(cfg_path, "w") as f:
             f.write("paths:\n  raw_data: 'data/raw/ltv_base.csv'")
-    
+
     cfg = load_config(str(cfg_path))
     assert isinstance(cfg, dict)
     assert "paths" in cfg
@@ -53,7 +50,7 @@ def test_validate_schema_success(dummy_raw_df):
 
 def test_clean_raw_data_converts_types(dummy_raw_df):
     df, report = clean_raw_data(dummy_raw_df, rare_category_min_count=0)
-    
+
     assert isinstance(report, dict)
     assert df["LTV"].dtype.kind in {"f", "i"}
     assert df["valor_1_compra"].dtype.kind in {"f", "i"}

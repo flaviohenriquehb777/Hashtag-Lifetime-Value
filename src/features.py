@@ -16,7 +16,6 @@ from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, RobustScaler, StandardScaler
 
-
 DEFAULT_TARGET_COLUMN = "LTV"
 DEFAULT_ID_COLUMN = "ID"
 DEFAULT_DATE_COLUMN = "data_compra"

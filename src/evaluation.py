@@ -6,7 +6,6 @@ Avaliação de modelos, cálculo de métricas de regressão e geração de diagn
 
 from __future__ import annotations
 
-from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.metrics import (

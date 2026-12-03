@@ -24,10 +24,9 @@ catboost>=1.2,<2.0
 optuna>=3.4,<4.0
 
 # --- MLOps / Tracking --------------------------------------------------------
-mlflow>=2.9,<3.0
-dagshub>=0.3,<1.0
+clearml>=1.13,<2.0      # Experiment tracking + Model Registry (destino atual)
 dvc>=3.30,<4.0
-dvc-s3>=3.0,<4.0        # Remote storage (DagsHub usa protocolo S3)
+dvc-s3>=3.0,<4.0        # Remote storage de dados (DagsHub usa protocolo S3)
 
 # --- Configuração -------------------------------------------------------------
 pyyaml>=6.0,<7.0
@@ -41,9 +40,7 @@ pytest>=7.4,<9.0
 pytest-cov>=4.1,<6.0
 
 # --- Qualidade de Código -----------------------------------------------------
-black>=23.0,<25.0
-isort>=5.12,<6.0
-flake8>=6.1,<8.0
+ruff>=0.1,<1.0
 
 # --- Notebooks ----------------------------------------------------------------
 jupyter>=1.0,<2.0
