@@ -184,18 +184,20 @@ def register_champion_model(task, champion: dict, models_dir: Path = MODELS_DIR)
     metrics = champion["metrics"]
     model = OutputModel(task=task, name=CHAMPION_MODEL_NAME)
     model.update_weights(weights_filename=str(weights_path))
-    model.set_metadata(
-        {
-            "algorithm": champion["name"],
-            "selection_criterion": "max R2, then min RMSE, then min MAE",
-            "evaluation_set": "holdout 20% (train_test_split, random_state=42)",
-            "target": "LTV",
-            "R2": metrics["R2"],
-            "RMSE": metrics["RMSE"],
-            "MAE": metrics["MAE"],
-        }
-    )
-    model.set_tags(["champion", "ltv", "regression", champion["run_name"]])
+    metadata = {
+        "algorithm": champion["name"],
+        "selection_criterion": "max R2, then min RMSE, then min MAE",
+        "evaluation_set": "holdout 20% (train_test_split, random_state=42)",
+        "target": "LTV",
+        "R2": metrics["R2"],
+        "RMSE": metrics["RMSE"],
+        "MAE": metrics["MAE"],
+    }
+    for key, value in metadata.items():
+        model.set_metadata(key, str(value))
+    # ``OutputModel`` não expõe ``set_tags``; as tags são atribuídas pela
+    # propriedade ``tags`` (compatível com as versões 1.x do ClearML).
+    model.tags = ["champion", "ltv", "regression", champion["run_name"]]
     model.publish()
 
     # Resumo enxuto do campeão exposto como scalars de model registry.

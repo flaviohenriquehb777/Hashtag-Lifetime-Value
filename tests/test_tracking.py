@@ -167,6 +167,8 @@ def test_register_champion_uses_single_model_name(mock_joblib, tmp_path, monkeyp
     fake_clearml.OutputModel.assert_called_once()
     assert fake_clearml.OutputModel.call_args.kwargs["name"] == tracking.CHAMPION_MODEL_NAME
     model.update_weights.assert_called_once()
-    model.set_metadata.assert_called_once()
-    model.set_tags.assert_called_once()
+    # set_metadata recebe (key, value) por chave no ClearML 1.x.
+    assert model.set_metadata.call_count == 7
+    assert all(len(call.args) == 2 for call in model.set_metadata.call_args_list)
+    assert "champion" in model.tags
     model.publish.assert_called_once()
