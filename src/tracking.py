@@ -160,6 +160,31 @@ def report_model_metrics(task, model_name: str, metrics: dict[str, float]) -> No
         )
 
 
+def _flush_model_reporter(model: object) -> None:
+    """
+    Força o envio imediato dos eventos de scalar pendentes do modelo.
+
+    O reporter do modelo envia eventos de forma assíncrona (buffer + thread). Se
+    publicarmos o modelo antes desse envio, o ClearML rejeita os eventos com
+    ``Invalid model id`` — modelos publicados ficam bloqueados (locked) para
+    escrita. Este flush garante que os scalars sejam entregues enquanto o modelo
+    ainda é um rascunho. É uma operação best-effort: nunca deve quebrar a
+    execução caso a API interna mude.
+    """
+    reporter = getattr(model, "_reporter", None)
+    if reporter is None:
+        return
+    try:
+        flush = getattr(reporter, "flush", None)
+        if callable(flush):
+            flush()
+        wait = getattr(reporter, "wait_for_events", None)
+        if callable(wait):
+            wait(timeout=60)
+    except Exception:  # noqa: BLE001 - flush best-effort; não deve quebrar a execução
+        pass
+
+
 def register_champion_model(task, champion: dict, models_dir: Path = MODELS_DIR):
     """
     Publica o modelo campeão no Model Registry do ClearML.
@@ -183,11 +208,8 @@ def register_champion_model(task, champion: dict, models_dir: Path = MODELS_DIR)
 
     metrics = champion["metrics"]
     model = OutputModel(task=task, name=CHAMPION_MODEL_NAME)
-    # ``async_enable=False`` garante que a entidade do modelo seja criada e os
-    # pesos enviados de forma síncrona. Com o upload assíncrono (padrão), a
-    # criação do modelo ocorre em thread de background e os scalars reportados
-    # em seguida referenciam um ``model id`` ainda não registrado no servidor
-    # (ClearML rejeita com "Invalid model id").
+    # ``async_enable=False`` garante que os pesos sejam registrados de forma
+    # síncrona antes de seguirmos para o reporte de scalars e a publicação.
     model.update_weights(weights_filename=str(weights_path), async_enable=False)
     metadata = {
         "algorithm": champion["name"],
@@ -204,13 +226,14 @@ def register_champion_model(task, champion: dict, models_dir: Path = MODELS_DIR)
     # propriedade ``tags`` (compatível com as versões 1.x do ClearML).
     model.tags = ["champion", "ltv", "regression", champion["run_name"]]
 
-    model.publish()
-
     # Resumo enxuto do campeão como scalars **do próprio modelo**: é este o
     # caminho que alimenta ``MODELS -> SCALARS`` no ClearML. O logger da Task
     # (usado em ``report_model_metrics``) alimenta apenas ``TASKS -> SCALARS``.
-    # O reporte ocorre após ``publish`` para garantir que o ``model id`` já
-    # exista no servidor.
+    #
+    # O reporte precisa ocorrer ENQUANTO o modelo ainda é rascunho: o ClearML
+    # rejeita eventos enviados a um modelo já PUBLICADO (locked) com o erro
+    # ``Invalid model id``. Como o envio do reporter é assíncrono, forçamos o
+    # flush ANTES de publicar para garantir a entrega dos scalars.
     for metric_name, value in metrics.items():
         model.report_scalar(
             title=f"{CHAMPION_SCALAR_TITLE}/{metric_name}",
@@ -218,5 +241,7 @@ def register_champion_model(task, champion: dict, models_dir: Path = MODELS_DIR)
             value=float(value),
             iteration=0,
         )
+    _flush_model_reporter(model)
 
+    model.publish()
     return model

@@ -141,6 +141,34 @@ def test_report_model_metrics_reports_all_scalars() -> None:
     assert logger.report_scalar.call_count == 3
 
 
+# --- Flush do reporter do modelo ----------------------------------------------
+
+
+def test_flush_model_reporter_forca_envio_dos_eventos() -> None:
+    model = MagicMock()
+
+    tracking._flush_model_reporter(model)
+
+    model._reporter.flush.assert_called_once()
+    model._reporter.wait_for_events.assert_called_once()
+
+
+def test_flush_model_reporter_ignora_modelo_sem_reporter() -> None:
+    class _SemReporter:
+        """Objeto sem atributo privado ``_reporter``."""
+
+    # Não deve levantar exceção.
+    tracking._flush_model_reporter(_SemReporter())
+
+
+def test_flush_model_reporter_e_best_effort() -> None:
+    model = MagicMock()
+    model._reporter.flush.side_effect = RuntimeError("falha simulada")
+
+    # Uma falha no flush interno não pode quebrar a execução do treino.
+    tracking._flush_model_reporter(model)
+
+
 # --- Registro do campeão (política de registry) -------------------------------
 
 
@@ -177,4 +205,17 @@ def test_register_champion_uses_single_model_name(mock_joblib, tmp_path, monkeyp
     # não para o logger da Task (TASKS -> SCALARS).
     assert model.report_scalar.call_count == 3
     task.get_logger.assert_not_called()
+
+    # Ordem crítica: o ClearML rejeita eventos enviados a um modelo já PUBLICADO
+    # (locked). Reportar os scalars e forçar o flush do reporter deve acontecer
+    # ANTES de model.publish().
+    call_names = [call[0] for call in model.mock_calls]
+    publish_idx = call_names.index("publish")
+    report_idxs = [i for i, name in enumerate(call_names) if name == "report_scalar"]
+    assert len(report_idxs) == 3
+    assert max(report_idxs) < publish_idx
+    flush_idxs = [i for i, name in enumerate(call_names) if name == "_reporter.flush"]
+    assert flush_idxs
+    assert max(flush_idxs) < publish_idx
+
     model.publish.assert_called_once()
