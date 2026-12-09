@@ -167,6 +167,8 @@ def test_register_champion_uses_single_model_name(mock_joblib, tmp_path, monkeyp
     fake_clearml.OutputModel.assert_called_once()
     assert fake_clearml.OutputModel.call_args.kwargs["name"] == tracking.CHAMPION_MODEL_NAME
     model.update_weights.assert_called_once()
+    # O upload precisa ser síncrono para que o model id já exista ao reportar scalars.
+    assert model.update_weights.call_args.kwargs["async_enable"] is False
     # set_metadata recebe (key, value) por chave no ClearML 1.x.
     assert model.set_metadata.call_count == 7
     assert all(len(call.args) == 2 for call in model.set_metadata.call_args_list)
