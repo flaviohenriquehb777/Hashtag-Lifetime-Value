@@ -172,6 +172,52 @@ def test_flush_model_reporter_e_best_effort() -> None:
 # --- Registro do campeão (política de registry) -------------------------------
 
 
+def _fake_model(model_id: str, name: str = tracking.CHAMPION_MODEL_NAME):
+    model = MagicMock()
+    model.id = model_id
+    model.name = name
+    return model
+
+
+def test_archive_previous_champions_arquiva_os_anteriores(monkeypatch) -> None:
+    getall = MagicMock()
+    getall.response.models = [
+        _fake_model("keep"),
+        _fake_model("old-1"),
+        _fake_model("old-2"),
+        _fake_model("outro", name="Outro-Modelo"),
+    ]
+
+    fake_session = MagicMock()
+    fake_session.send.side_effect = [getall, MagicMock()]
+
+    fake_session_module = MagicMock()
+    fake_session_module.Session.return_value = fake_session
+    fake_services = MagicMock()
+
+    monkeypatch.setitem(sys.modules, "clearml.backend_api.services", fake_services)
+    monkeypatch.setitem(sys.modules, "clearml.backend_api.session", fake_session_module)
+
+    archived = tracking._archive_previous_champions(keep_model_id="keep")
+
+    # Arque apenas os campeoes anteriores; preserva o atual e ignora nomes
+    # diferentes.
+    assert archived == 2
+    fake_services.models.ArchiveManyRequest.assert_called_once_with(
+        ids=["old-1", "old-2"]
+    )
+
+
+def test_archive_previous_champions_e_best_effort(monkeypatch) -> None:
+    fake_session_module = MagicMock()
+    fake_session_module.Session.side_effect = RuntimeError("sem conexão")
+    monkeypatch.setitem(sys.modules, "clearml.backend_api.services", MagicMock())
+    monkeypatch.setitem(sys.modules, "clearml.backend_api.session", fake_session_module)
+
+    # Falha de rede não pode quebrar o treino; retorna 0.
+    assert tracking._archive_previous_champions(keep_model_id="x") == 0
+
+
 @patch("src.tracking.joblib")
 def test_register_champion_uses_single_model_name(mock_joblib, tmp_path, monkeypatch) -> None:
     fake_clearml = MagicMock()
@@ -181,6 +227,10 @@ def test_register_champion_uses_single_model_name(mock_joblib, tmp_path, monkeyp
 
     task = MagicMock()
     task.get_logger.return_value = MagicMock()
+
+    # Evita qualquer chamada real ao backend ao arquivar campeões anteriores.
+    archive_mock = MagicMock()
+    monkeypatch.setattr(tracking, "_archive_previous_champions", archive_mock)
 
     champion = {
         "name": "2. Regressão Linear",
@@ -219,3 +269,6 @@ def test_register_champion_uses_single_model_name(mock_joblib, tmp_path, monkeyp
     assert max(flush_idxs) < publish_idx
 
     model.publish.assert_called_once()
+    # A política de campeão único arquiva os registros anteriores, preservando
+    # o modelo recém-publicado.
+    archive_mock.assert_called_once_with(keep_model_id=model_instance.id)

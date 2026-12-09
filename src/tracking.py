@@ -185,16 +185,58 @@ def _flush_model_reporter(model: object) -> None:
         pass
 
 
+def _archive_previous_champions(keep_model_id: str | None = None) -> int:
+    """
+    Arquiva os campeões anteriores (mesmo nome) mantendo um único ativo.
+
+    O ClearML não versiona modelos nativamente: cada publicação cria uma nova
+    entrada no Model Registry. Para preservar a política de campeão único,
+    arquivamos as entradas anteriores (não arquivadas) do mesmo nome e mantemos
+    apenas ``keep_model_id``.
+
+    Operação best-effort: qualquer falha é ignorada para não quebrar o treino.
+
+    Returns:
+        Quantidade de modelos arquivados.
+    """
+    try:
+        from clearml.backend_api.services import models as models_api
+        from clearml.backend_api.session import Session
+
+        session = Session()
+        res = session.send(
+            models_api.GetAllRequest(
+                name=CHAMPION_MODEL_NAME,
+                system_tags=["-archived"],
+                only_fields=["id", "name"],
+                size=1000,
+            )
+        )
+        found = getattr(res.response, "models", None) or []
+        ids = [
+            model.id
+            for model in found
+            if getattr(model, "name", None) == CHAMPION_MODEL_NAME
+            and model.id != keep_model_id
+        ]
+        if not ids:
+            return 0
+        session.send(models_api.ArchiveManyRequest(ids=ids))
+        return len(ids)
+    except Exception:  # noqa: BLE001 - best-effort; não deve quebrar a execução
+        return 0
+
+
 def register_champion_model(task, champion: dict, models_dir: Path = MODELS_DIR):
     """
     Publica o modelo campeão no Model Registry do ClearML.
 
     Política de registry (evita poluição):
-    - Existe **um único** modelo registrado com o nome ``LTV-Champion-Model``.
-    - Cada execução bem-sucedida adiciona uma **nova versão imutável** a esse
-      mesmo modelo (não cria entradas duplicadas no registry).
-    - A versão recém-publicada é marcada com a tag ``champion`` para permanecer
-      facilmente identificável como o campeão ativo.
+    - Existe **um único** campeão ativo com o nome ``LTV-Champion-Model``.
+    - Cada execução bem-sucedida publica um novo registro e **arquiva** os
+      campeões anteriores (o ClearML não versiona modelos nativamente), de
+      forma que permaneça apenas o mais recente ativo.
+    - A versão recém-publicada é marcada com a tag ``champion``.
 
     Returns:
         O ``OutputModel`` publicado.
@@ -244,4 +286,7 @@ def register_champion_model(task, champion: dict, models_dir: Path = MODELS_DIR)
     _flush_model_reporter(model)
 
     model.publish()
+    # Mantém um único campeão ativo: arquiva os registros anteriores do mesmo
+    # nome somente após a nova publicação ter sido concluída com sucesso.
+    _archive_previous_champions(keep_model_id=model.id)
     return model
