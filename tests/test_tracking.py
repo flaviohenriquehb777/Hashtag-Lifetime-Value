@@ -171,4 +171,8 @@ def test_register_champion_uses_single_model_name(mock_joblib, tmp_path, monkeyp
     assert model.set_metadata.call_count == 7
     assert all(len(call.args) == 2 for call in model.set_metadata.call_args_list)
     assert "champion" in model.tags
+    # O resumo do campeão precisa ir para o próprio modelo (MODELS -> SCALARS),
+    # não para o logger da Task (TASKS -> SCALARS).
+    assert model.report_scalar.call_count == 3
+    task.get_logger.assert_not_called()
     model.publish.assert_called_once()

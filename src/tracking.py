@@ -198,16 +198,18 @@ def register_champion_model(task, champion: dict, models_dir: Path = MODELS_DIR)
     # ``OutputModel`` não expõe ``set_tags``; as tags são atribuídas pela
     # propriedade ``tags`` (compatível com as versões 1.x do ClearML).
     model.tags = ["champion", "ltv", "regression", champion["run_name"]]
-    model.publish()
 
-    # Resumo enxuto do campeão exposto como scalars de model registry.
-    logger = task.get_logger()
+    # Resumo enxuto do campeão como scalars **do próprio modelo**: este é o
+    # caminho que alimenta ``MODELS -> SCALARS`` no ClearML. O logger da Task
+    # (usado em ``report_model_metrics``) alimenta apenas ``TASKS -> SCALARS``.
     for metric_name, value in metrics.items():
-        logger.report_scalar(
+        model.report_scalar(
             title=f"{CHAMPION_SCALAR_TITLE}/{metric_name}",
-            series="champion",
+            series=champion["name"],
             value=float(value),
             iteration=0,
         )
+
+    model.publish()
 
     return model
